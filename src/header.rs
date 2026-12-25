@@ -27,4 +27,11 @@ impl Header {
             size,
         })
     }
+    pub fn get_file_name(&self) -> [u8; 100] {
+        self.file_name
+    }
+
+    pub fn get_size(&self) -> u64 {
+        self.size
+    }
 }
