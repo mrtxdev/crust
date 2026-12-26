@@ -3,3 +3,4 @@ members = [
     "core",
     "cli",
 ]
+resolver = "3"
