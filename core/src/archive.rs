@@ -4,6 +4,11 @@ use zstd;
 
 pub const BLOCK_SIZE: usize = 512;
 
+pub struct EntryInfo {
+    pub file_name: String,
+    pub compressed_size: u64,
+}
+
 pub fn archive<W: Write>(header: &mut Header, writer: &mut W) -> io::Result<()> {
     let mut buffer = [0u8; BLOCK_SIZE];
 

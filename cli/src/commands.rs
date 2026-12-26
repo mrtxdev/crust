@@ -1,11 +1,15 @@
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::process;
 
 use core::archive::write_entry;
 use core::header::Header;
-use core::unarchive::unarchive_all;
+use core::unarchive::{list_entries, unarchive_all};
+
+use crate::tree::print_entries_tree;
+use crate::ui::print_help;
 
 pub enum Command {
     Help,
@@ -17,6 +21,25 @@ pub enum Command {
         input: PathBuf,
         output: Option<PathBuf>,
     },
+    List {
+        input: PathBuf,
+    },
+}
+
+pub fn run() {
+    let cmd = match parse_args(std::env::args()) {
+        Ok(cmd) => cmd,
+        Err(msg) => {
+            eprintln!("Erro: {msg}\n");
+            print_help();
+            process::exit(1);
+        }
+    };
+
+    if let Err(err) = execute(cmd) {
+        eprintln!("Falha na operação: {err}");
+        process::exit(1);
+    }
 }
 
 fn ensure_cst_extension(path: PathBuf) -> PathBuf {
@@ -35,8 +58,6 @@ where
     S: AsRef<str>,
 {
     let mut iter = args.into_iter().map(|s| s.as_ref().to_string());
-
-    // Pula o nome do executável (argv[0])
     let _bin = iter.next();
 
     let Some(subcmd) = iter.next() else {
@@ -75,6 +96,20 @@ where
             })
         }
 
+        "list" | "ls" => {
+            let input = iter
+                .next()
+                .ok_or_else(|| "Informe o caminho do arquivo .cst após `list`.".to_string())?;
+
+            if iter.next().is_some() {
+                return Err("Argumentos extras inesperados no comando list.".to_string());
+            }
+
+            Ok(Command::List {
+                input: PathBuf::from(input),
+            })
+        }
+
         other => Err(format!("Comando desconhecido: '{other}'")),
     }
 }
@@ -82,11 +117,12 @@ where
 pub fn execute(cmd: Command) -> io::Result<()> {
     match cmd {
         Command::Help => {
-            crate::ui::print_help();
+            print_help();
             Ok(())
         }
         Command::Pack { inputs, output } => run_pack(&inputs, &output),
         Command::Unarchive { input, output } => run_unarchive(&input, output.as_deref()),
+        Command::List { input } => run_list(&input),
     }
 }
 
@@ -147,5 +183,26 @@ fn run_unarchive(input: &Path, output: Option<&Path>) -> io::Result<()> {
         println!("Extraído com sucesso para: {}", dest_path.display());
     }
 
+    Ok(())
+}
+
+fn run_list(input: &Path) -> io::Result<()> {
+    if !input.exists() {
+        return Err(io::Error::new(
+            ErrorKind::NotFound,
+            format!("Arquivo não encontrado: {}", input.display()),
+        ));
+    }
+
+    let file = File::open(input)?;
+    let mut reader = BufReader::new(file);
+    let entries = list_entries(&mut reader)?;
+
+    let root_label = input
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| input.display().to_string());
+
+    print_entries_tree(&root_label, entries);
     Ok(())
 }
