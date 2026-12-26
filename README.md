@@ -1,39 +1,105 @@
-# crust
+# 🦀 crust
 
-Ferramenta de linha de comando em Rust para empacotar e extrair arquivos no formato `.cst`, organizada em blocos alinhados de **512 bytes**.
+Ferramenta de linha de comando (CLI) desenvolvida em **Rust** para arquivar e comprimir arquivos no formato `.cst`, utilizando blocos fixos de **512 bytes** e compressão **zstd**.
 
-## Sumário
+---
 
-* [Estrutura do projeto](#estrutura-do-projeto)
-* [Uso](#uso)
-* [Instalação sem precisar de Rust](#instalação-sem-precisar-de-rust)
-* [Compilando a partir do código-fonte (requer Rust/Cargo)](#compilando-a-partir-do-código-fonte-requer-rustcargo)
-* [Status atual (v0.1.0)](#status-atual-v010)
+## 📋 Sumário
 
-## Estrutura do projeto
+- [Visão Geral](#-visão-geral)
+- [Arquitetura do Projeto](#-arquitetura-do-projeto)
+- [Formato do Arquivo `.cst`](#-formato-do-arquivo-cst)
+- [Como Funciona a Compressão (`zstd`)](#-como-funciona-a-compressão-zstd)
+- [Compilação e Instalação](#-compilação-e-instalação)
+- [Uso (CLI)](#-uso-cli)
 
-Workspace Cargo dividido em dois crates:
+---
 
-* **`core/`**: biblioteca com a lógica do formato `.cst`:
-  * `header.rs`: leitura de metadados e montagem do cabeçalho de 512 bytes (100 bytes para o nome do arquivo, 8 bytes em `u64` little-endian para o tamanho real, e preenchimento com zeros).
-  * `archive.rs`: gravação do cabeçalho e dos dados em blocos de 512 bytes (`write_entry`), com zero-padding no último bloco quando necessário.
-  * `unarchive.rs`: leitura do cabeçalho e reconstrução do arquivo original (`unarchive`), respeitando o tamanho real em bytes para ignorar o padding.
-* **`cli/`**: interface de linha de comando:
-  * `main.rs`: ponto de entrada e tratamento de erros/saída.
-  * `commands.rs`: parsing de argumentos e execução de `pack`/`archive` e `-u`/`unpack`.
-  * `ui.rs`: logo ASCII e mensagem de ajuda (`-h` / `--help`).
+## 📖 Visão Geral
 
-## Uso
+O **crust** reúne um ou mais arquivos em um único pacote `.cst` e permite extrair o conteúdo de volta posteriormente. Diferente de um simples empacotamento bruto, os dados de cada entrada são comprimidos individualmente com **zstd** antes de serem divididos em blocos de 512 bytes, otimizando o espaço ocupado em disco.
+
+---
+
+## 🏗️ Arquitetura do Projeto
+
+O projeto é estruturado como um **Cargo workspace** dividido em dois crates principais:
+
+* **`core` (biblioteca):** concentra as regras do formato `.cst`, a estrutura do cabeçalho (`Header`), a escrita de entradas e blocos (`archive.rs`), a extração (`unarchive.rs`) e a integração com o `zstd`.
+* **`cli` (binário):** realiza o *parsing* dos argumentos de linha de comando, coordena as operações de arquivamento/extração e gerencia a interface de uso do executável `crust`.
+
+---
+
+## 📦 Formato do Arquivo `.cst`
+
+Cada entrada dentro de um arquivo `.cst` segue uma estrutura estritamente alinhada em **512 bytes**, composta por um bloco de cabeçalho seguido pelos blocos de dados (*payload*):
+
+### 1. Bloco de Cabeçalho (512 bytes)
+
+| Intervalo de Bytes | Tamanho | Tipo / Formato | Descrição |
+| :--- | :--- | :--- | :--- |
+| `0..100` | 100 bytes | `UTF-8` / Bytes | Nome ou caminho do arquivo (preenchido com `0x00` nos bytes restantes). |
+| `100..108` | 8 bytes | `u64` (Little-Endian) | Tamanho em bytes dos dados **comprimidos** da entrada (`to_le_bytes()`). |
+| `108..512` | 404 bytes | Padding (`0u8`) | Preenchimento com zeros para completar o bloco de 512 bytes. |
+
+### 2. Blocos de Payload (múltiplos de 512 bytes)
+
+* Os bytes comprimidos são fatiados sequencialmente em blocos de **512 bytes**.
+* Caso o último bloco tenha menos de 512 bytes, os bytes restantes são preenchidos com zeros (`fill(0)`).
+
+---
+
+## ⚙️ Como Funciona a Compressão (`zstd`)
+
+### Processo de Escrita (`write_entry`)
+1. **Compressão prévia:** O fluxo de entrada (`reader`) é comprimido em memória via `zstd::encode_all(reader, level)` antes do fatiamento.
+2. **Atualização do cabeçalho:** O tamanho do conteúdo comprimido (`compressed.len() as u64`) é registrado no `Header` através de `set_size` antes da gravação.
+3. **Fatiamento e gravação:** Os bytes comprimidos são divididos em blocos de 512 bytes (com *zero-padding* no último bloco, se necessário) e gravados no arquivo de destino.
+
+### Processo de Extração
+Na leitura, o processo ocorre de forma inversa: o sistema lê os 512 bytes do cabeçalho, identifica o tamanho exato dos dados comprimidos, lê a quantidade correspondente de blocos de *payload* e descomprime o conteúdo original usando `zstd`.
+
+---
+
+## 🛠️ Compilação e Instalação
+
+### Compilar o projeto
+Na raiz do workspace, execute:
 
 ```bash
-# Ver ajuda e logo
-crust -h
+cargo build --release
+```
+
+### Instalar localmente no `$PATH`
+Para instalar o binário `crust` globalmente no seu sistema:
+
+```bash
+cargo install --path cli
+```
+> **Nota:** Ajuste o caminho `--path` caso o crate do binário esteja em outro subdiretório.
+
+---
+
+## 💻 Uso (CLI)
+
+Para visualizar todos os comandos, opções e *flags* disponíveis:
+
+```bash
 crust --help
+```
 
-# Empacotar/compactar um arquivo para .cst (anexa .cst automaticamente se faltar)
-crust pack <arquivo> <saida.cst>
-crust archive <arquivo> <saida.cst>
+### Fluxos Comuns
 
-# Extrair/descompactar um .cst
-crust -u <entrada.cst> [destino]
-crust unpack <entrada.cst> [destino]
+* **Arquivar e comprimir arquivos em um pacote `.cst`:**
+  ```bash
+  crust pack arquivo1.txt arquivo2.txt -o pacote.cst
+  # ou
+  crust archive arquivo1.txt arquivo2.txt -o pacote.cst
+  ```
+
+* **Extrair e descomprimir um pacote `.cst`:**
+  ```bash
+  crust unpack pacote.cst
+  # ou
+  crust -u pacote.cst
+  ```
